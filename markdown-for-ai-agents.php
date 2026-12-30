@@ -2,15 +2,26 @@
 /**
  * Plugin Name: Markdown for AI Agents
  * Description: Serve clean Markdown versions of WordPress content to AI agents using HTTP content negotiation.
- * Version: 1.0.0
- * Author: Selvakumar Duraipandian
+ * Version: 1.0.1
+ * Author: Selvakumar Duraipandian, changes by Jan Reilink
  * Author URI: https://github.com/selvasudar
  * Text Domain: markdown-for-ai-agents
  * License: GPLv2 or later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Requires at least: 6.9
- * Tested up to: 7.1
+ * Tested up to: 7.2
  * Requires PHP: 7.4
+ * Update URI: false
+ *
+ * Fork of Markdown for AI Agents 1.0.0. Changes in 1.0.1 (Jan Reilink, 2026-12-25):
+ *  - only the main content (<main>, else <article>, else <body>) is converted, with the page title and URL on top;
+ *    header, navigation, breadcrumbs, sidebar, footer, forms, buttons, ads, font size menu, share button, support
+ *    line, table of contents and related posts are removed (filter markdown_for_ai_agents_remove_selectors);
+ *  - no "Undefined variable $markdown" warning and no wrong X-Markdown-Tokens header (it was always 1);
+ *  - Vary: Accept is added to the existing Vary header (also on the HTML version), instead of replacing it;
+ *  - Update URI: false, so an update of the original plugin cannot overwrite these changes.
+ * Cache Enabler serves its cached HTML to any request that accepts text/html, before plugins load: see the
+ * wp-config.php snippet in productenuitdestreek.nl\claude\snippets\wp-config-markdown-accept.php.
  */
 
 if (!defined('ABSPATH')) {
@@ -37,12 +48,29 @@ spl_autoload_register(function ($class) {
     }
 });
 
-
 /**
  * Class Markdown_For_AI_Agents
  * Handles content negotiation to serve Markdown content when requested.
  */
 class Markdown_For_AI_Agents {
+
+    /**
+     * Class names (without dot) and ids (with #) of elements that are removed before conversion.
+     * Tags such as nav, aside, footer, form and button are removed by tag name (REMOVE_TAGS).
+     */
+    const REMOVE_SELECTORS = [
+        // breadcrumbs (Astra, Yoast, Rank Math, GeneratePress)
+        'ast-breadcrumbs-wrapper', 'breadcrumbs', 'yoast-breadcrumbs', 'rank-math-breadcrumb', '#breadcrumbs',
+        // own plugins: font size menu, share button and support line, table of contents, ads
+        'saotn-fr', 'saotn-fr-auto', 'saotn-share', 'saotn-share-support', 'saotn-toc', 'wp-block-saotn-adsense-block',
+        'adsbygoogle', 'google-auto-placed',
+        // theme parts inside <main>
+        'ast-single-related-posts-container', 'post-navigation', 'comments-area', '#comments', 'screen-reader-text',
+        'skip-link', 'sharedaddy', 'jp-relatedposts',
+    ];
+
+    const REMOVE_TAGS = ['script', 'style', 'noscript', 'template', 'svg', 'iframe', 'form', 'button', 'input',
+        'select', 'textarea', 'nav', 'aside', 'footer', 'ins'];
 
     /**
      * Initialize the plugin by hooking into template_redirect.
@@ -55,21 +83,27 @@ class Markdown_For_AI_Agents {
      * Intercept request and serve Markdown if requested via Accept header.
      */
     public function handle_markdown_request() {
-        // Check both conditions: Is it a Markdown request AND is it a valid post/page?
-        if (!$this->is_markdown_requested() || !$this->is_eligible_content()) {
+        if (!$this->is_eligible_content()) {
             return;
         }
 
-        /**
-         * Use WordPress 6.9+ template enhancement output buffer.
-         * This is the standardized way to modify the entire response output.
-         */
-        add_filter('template_include', function($template) {
+        // The same URL has an HTML and a Markdown version: tell caches to keep them apart.
+        header('Vary: Accept', false);
+
+        if (!$this->is_markdown_requested()) {
+            return;
+        }
+
+        // Send the headers now: the conversion runs in an output buffer callback, where headers cannot be sent.
+        header('Content-Type: text/markdown; charset=utf-8');
+        header('X-Markdown-Generator: Markdown for AI Agents');
+
+        add_filter('template_include', function ($template) {
             ob_start([$this, 'convert_buffer_to_markdown']);
             return $template;
         });
-        
-        add_action('shutdown', function() {
+
+        add_action('shutdown', function () {
             if (ob_get_level() > 0) {
                 ob_end_flush();
             }
@@ -81,18 +115,99 @@ class Markdown_For_AI_Agents {
      */
     private function is_markdown_requested() {
         $accept = isset($_SERVER['HTTP_ACCEPT']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_ACCEPT'])) : '';
-        return strpos($accept, 'text/markdown') !== false;
+        return stripos($accept, 'text/markdown') !== false;
     }
 
     /**
-     * Check if the current request is for eligible content (singular posts/pages).
+     * Check if the current request is for eligible content (singular posts/pages and the home page).
      */
     private function is_eligible_content() {
         return (
-            is_singular() &&
+            (is_singular() || is_front_page() || is_home()) &&
             !is_admin() &&
-            !wp_is_json_request()
+            !wp_is_json_request() &&
+            !is_feed() &&
+            !is_embed()
         );
+    }
+
+    /**
+     * Returns the HTML of the main content with the noise removed, or '' when the page cannot be parsed.
+     */
+    private function extract_main_html($html) {
+        if (!class_exists('DOMDocument')) {
+            return '';
+        }
+        $doc = new DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $loaded = $doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_COMPACT);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        if (!$loaded) {
+            return '';
+        }
+
+        $xpath = new DOMXPath($doc);
+        $root = $xpath->query('//main')->item(0);
+        if (!$root) {
+            $root = $xpath->query('//article')->item(0);
+        }
+        if (!$root) {
+            $root = $doc->getElementsByTagName('body')->item(0);
+        }
+        if (!$root) {
+            return '';
+        }
+
+        $remove = [];
+        foreach (self::REMOVE_TAGS as $tag) {
+            foreach ($xpath->query('.//' . $tag, $root) as $node) {
+                $remove[] = $node;
+            }
+        }
+        // <header> elements, except the article header that holds the h1
+        foreach ($xpath->query('.//header[not(contains(concat(" ", normalize-space(@class), " "), " entry-header "))]', $root) as $node) {
+            $remove[] = $node;
+        }
+        /**
+         * Filters the class names (without dot) and ids (with #) of elements removed before conversion.
+         *
+         * @param string[] $selectors
+         */
+        $selectors = (array) apply_filters('markdown_for_ai_agents_remove_selectors', self::REMOVE_SELECTORS);
+        foreach ($selectors as $selector) {
+            $selector = trim((string) $selector);
+            if ($selector === '' || preg_match('/[^A-Za-z0-9_#-]/', $selector)) {
+                continue;
+            }
+            $query = $selector[0] === '#'
+                ? './/*[@id="' . substr($selector, 1) . '"]'
+                : './/*[contains(concat(" ", normalize-space(@class), " "), " ' . $selector . ' ")]';
+            foreach ($xpath->query($query, $root) as $node) {
+                $remove[] = $node;
+            }
+        }
+        foreach ($remove as $node) {
+            if ($node->parentNode) {
+                $node->parentNode->removeChild($node);
+            }
+        }
+
+        // An image and its caption become separate paragraphs instead of text glued to the image
+        foreach (iterator_to_array($xpath->query('.//figure/img | .//figure/a[img]', $root)) as $image) {
+            $p = $doc->createElement('p');
+            $image->parentNode->replaceChild($p, $image);
+            $p->appendChild($image);
+        }
+        foreach (iterator_to_array($xpath->query('.//figcaption', $root)) as $caption) {
+            $p = $doc->createElement('p');
+            while ($caption->firstChild) {
+                $p->appendChild($caption->firstChild);
+            }
+            $caption->parentNode->replaceChild($p, $caption);
+        }
+
+        return (string) $doc->saveHTML($root);
     }
 
     /**
@@ -104,34 +219,47 @@ class Markdown_For_AI_Agents {
             return $html; // Fallback to HTML if library is missing
         }
 
-        // 2. Configure the converter
+        // 2. Only the main content, without theme and plugin noise
+        $main = $this->extract_main_html($html);
+        if ($main === '') {
+            $main = $html;
+        }
+
+        // 3. Configure the converter
         $converter = new \League\HTMLToMarkdown\HtmlConverter([
             'header_style' => 'atx',
             'strip_tags'   => true,
-            'remove_nodes' => 'nav footer script style', // Optional: removes noise for AI
+            'remove_nodes' => 'head nav footer aside script style noscript form button',
         ]);
 
-        // 3. Convert the captured HTML to Markdown
-        $markdown = $converter->convert($html);
+        // 4. Convert the captured HTML to Markdown
+        $markdown = $converter->convert($main);
 
-        // 4. Normalize whitespace to reduce token usage
-        // Remove trailing whitespace from each line
+        // 5. Outside code blocks: plain characters instead of HTML entities (&lt; and &gt; stay, so text is not
+        //    read as HTML) and no single leading space left over from the HTML layout
+        $parts = preg_split('/(^```.*?^```[ \t]*$)/ms', $markdown, -1, PREG_SPLIT_DELIM_CAPTURE);
+        foreach ($parts as $i => $part) {
+            if (strpos($part, '```') === 0) {
+                continue;
+            }
+            $part = str_replace(['&amp;', '&quot;', '&#039;', '&#39;', '&nbsp;', "\xC2\xA0"], ['&', '"', "'", "'", ' ', ' '], $part);
+            $parts[$i] = preg_replace('/^ (?=\S)/m', '', $part);
+        }
+        $markdown = implode('', $parts);
+
+        // 6. Normalize whitespace to reduce token usage
         $markdown = preg_replace('/\h+$/m', '', $markdown);
-        // Reduce 3 or more consecutive newlines to 2
         $markdown = preg_replace('/(\r?\n){3,}/', "\n\n", $markdown);
         $markdown = trim($markdown);
 
-        // 5. Set the HTTP headers for the AI Agent
-        header('Content-Type: text/markdown; charset=utf-8');
-        header('Vary: Accept');
-        header('X-Markdown-Generator: ' . __('Markdown for AI Agents', 'markdown-for-ai-agents'));
+        // 7. Title and URL on top, so the source stays clear when the text is used elsewhere
+        if (strpos($markdown, '# ') !== 0) {
+            $markdown = '# ' . wp_strip_all_tags(wp_get_document_title()) . "\n\n" . $markdown;
+        }
+        $url = is_singular() ? get_permalink() : home_url('/');
+        $markdown = preg_replace('/^(# [^\n]*)\n/', "$1\n\nURL: " . esc_url_raw($url) . "\n", $markdown, 1);
 
-        // 6. Calculate and send word count header
-        $word_count = str_word_count(wp_strip_all_tags($markdown));
-        header('X-Markdown-Word-Count: ' . absint($word_count));
-
-        // 7. Return the Markdown
-        return $markdown;
+        return $markdown . "\n";
     }
 }
 
