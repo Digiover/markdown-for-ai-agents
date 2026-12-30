@@ -7,6 +7,11 @@ repository is that version, unchanged, so `git diff upstream-1.0.0` shows exactl
 The plugin serves a Markdown version of posts, pages and the home page when a client sends
 `Accept: text/markdown`. Browsers keep getting the normal HTML page.
 
+## Changes in 1.0.2
+
+- Markdown responses send `Cache-Control: private, no-store` and define `DONOTCACHEPAGE`, so page caches that
+  ignore `Vary: Accept` do not store the Markdown version and serve it to browsers.
+
 ## Changes in 1.0.1
 
 - Only the main content is converted (`<main>`, else `<article>`, else `<body>`), with the page title and URL on top.
@@ -39,6 +44,14 @@ Test it with:
 ```bash
 curl -s -H 'Accept: text/markdown' https://www.example.com/some-post/ | head
 ```
+
+## Server and CDN caches
+
+A cache in front of WordPress (an nginx or Varnish page cache at your host, or a CDN such as Cloudflare) answers
+before PHP runs, so this plugin cannot change what it serves. If such a cache ignores `Vary: Accept`, an agent gets
+the cached HTML. Configure the cache to pass requests whose `Accept` header contains `text/markdown` to WordPress
+(bypass), or add the `Accept` header to its cache key. Since 1.0.2 the Markdown response itself is sent with
+`Cache-Control: private, no-store`, so such a cache does not store it.
 
 ## License
 

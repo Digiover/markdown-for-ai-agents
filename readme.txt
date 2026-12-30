@@ -4,7 +4,7 @@ Tags: markdown, ai, rag, llm, content-negotiation
 Requires at least: 6.9
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Donate link: https://github.com/selvasudar
@@ -122,6 +122,9 @@ Yes. Because the plugin captures the fully rendered HTML output (after WordPress
 
 == Changelog ==
 
+= 1.0.2 (fork by Jan Reilink, 2026-12-30) =
+* Markdown responses send Cache-Control: private, no-store and define DONOTCACHEPAGE, so page caches that ignore Vary: Accept do not store the Markdown version and serve it to browsers.
+
 = 1.0.1 (fork by Jan Reilink, 2026-12-25) =
 * Converts only the main content (main, else article, else body), with the page title and URL on top.
 * Removes header, navigation, breadcrumbs, sidebar, footer, forms, buttons, ads, font size menu, share button, support line, table of contents and related posts (filter markdown_for_ai_agents_remove_selectors).
@@ -129,7 +132,7 @@ Yes. Because the plugin captures the fully rendered HTML output (after WordPress
 * Fixed: "Undefined variable $markdown" warning on every Markdown request; removed the X-Markdown-Tokens header (always 1).
 * Vary: Accept is added to the existing Vary header, also on the HTML version.
 * Update URI: false, so an update of the original plugin cannot overwrite these changes.
-* With Cache Enabler, add the wp-config.php snippet from productenuitdestreek.nl\claude\snippets\wp-config-markdown-accept.php.
+* With Cache Enabler, add the wp-config.php snippet from the README (https://github.com/Digiover/markdown-for-ai-agents).
 
 = 1.0.0 =
 * Initial release.

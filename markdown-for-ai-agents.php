@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Markdown for AI Agents
  * Description: Serve clean Markdown versions of WordPress content to AI agents using HTTP content negotiation.
- * Version: 1.0.1
+ * Version: 1.0.2
  * Author: Selvakumar Duraipandian, changes by Jan Reilink
  * Author URI: https://github.com/selvasudar
  * Text Domain: markdown-for-ai-agents
@@ -20,8 +20,11 @@
  *  - no "Undefined variable $markdown" warning and no wrong X-Markdown-Tokens header (it was always 1);
  *  - Vary: Accept is added to the existing Vary header (also on the HTML version), instead of replacing it;
  *  - Update URI: false, so an update of the original plugin cannot overwrite these changes.
+ * Changes in 1.0.2 (Jan Reilink, 2026-12-30):
+ *  - Markdown responses send Cache-Control: private, no-store and define DONOTCACHEPAGE, so page caches that
+ *    ignore Vary: Accept do not store the Markdown version and serve it to browsers.
  * Cache Enabler serves its cached HTML to any request that accepts text/html, before plugins load: see the
- * wp-config.php snippet in productenuitdestreek.nl\claude\snippets\wp-config-markdown-accept.php.
+ * wp-config.php snippet in the README (https://github.com/Digiover/markdown-for-ai-agents).
  */
 
 if (!defined('ABSPATH')) {
@@ -97,6 +100,14 @@ class Markdown_For_AI_Agents {
         // Send the headers now: the conversion runs in an output buffer callback, where headers cannot be sent.
         header('Content-Type: text/markdown; charset=utf-8');
         header('X-Markdown-Generator: Markdown for AI Agents');
+
+        // Many page caches (and CDNs) ignore Vary: Accept. Keep the Markdown version out of every cache, so it is
+        // never served to a browser. DONOTCACHEPAGE is honoured by Cache Enabler, WP Super Cache, W3 Total Cache
+        // and others.
+        header('Cache-Control: private, no-store');
+        if (!defined('DONOTCACHEPAGE')) {
+            define('DONOTCACHEPAGE', true);
+        }
 
         add_filter('template_include', function ($template) {
             ob_start([$this, 'convert_buffer_to_markdown']);
