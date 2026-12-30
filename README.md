@@ -1,7 +1,7 @@
 # Markdown for AI Agents (fork)
 
 This is a fork of [Markdown for AI Agents](https://wordpress.org/plugins/markdown-for-ai-agents/) 1.0.0 by
-Selvakumar Duraipandian. The original plugin is only published on wordpress.org; the first commit in this
+[Selvakumar Duraipandian](https://github.com/selvasudar). The original plugin is only published on wordpress.org; the first commit in this
 repository is that version, unchanged, so `git diff upstream-1.0.0` shows exactly what I changed.
 
 The plugin serves a Markdown version of posts, pages and the home page when a client sends
